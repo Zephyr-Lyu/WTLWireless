@@ -547,7 +547,16 @@ void WTLWireless::quiesce(const char *why) {
     if (quiesced || !pci || !mmio || !chipConfirmed) return;
     quiesced = true;
     if (timer) timer->cancelTimeout();
+    auto clearPme = [this]() {
+        uint8_t pmCap = 0;
+        if (pci->findPCICapability(kIOPCIPowerManagementCapability, &pmCap) && pmCap >= 0x40 && pmCap <= 0xf8) {
+            uint16_t pmcsr = pci->configRead16(pmCap + 4);
+            if (pmcsr != 0xffffu && (pmcsr & 0x8100u))
+                pci->configWrite16(pmCap + 4, (uint16_t)((pmcsr & ~0x0100u) | 0x8000u));
+        }
+    };
     if (sleeping) {
+        clearPme();
         IOLog("WTLWireless: quiesced for %s (already suspended)\n", why);
         return;
     }
@@ -559,6 +568,7 @@ void WTLWireless::quiesce(const char *why) {
     bool idle = pollMsec(WFDMA0_GLO_CFG, GLO_TX_DMA_BUSY | GLO_RX_DMA_BUSY, 0, 100, 1);
     bool rst = wfsysReset();
     pci->setBusMasterEnable(false);                               // no DMA into host memory past this point
+    clearPme();
     IOLog("WTLWireless: quiesced for %s (drv_own %d, dma idle %d, wfsys reset %d)\n", why, drv, idle, rst);
 }
 
@@ -588,7 +598,7 @@ void WTLWireless::suspendChip() {
     fwOwn();
     pci->setBusMasterEnable(false);
     uint8_t pmCap = 0;
-    if (pci->findPCICapability(kIOPCIPowerManagementCapability, &pmCap) && pmCap >= 0x40) {
+    if (pci->findPCICapability(kIOPCIPowerManagementCapability, &pmCap) && pmCap >= 0x40 && pmCap <= 0xf8) {
         uint16_t pmcsr = pci->configRead16(pmCap + 4);
         if (pmcsr != 0xffffu && (pmcsr & 0x8100u))
             pci->configWrite16(pmCap + 4, (uint16_t)((pmcsr & ~0x0100u) | 0x8000u));
